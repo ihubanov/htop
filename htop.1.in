@@ -406,7 +406,9 @@ obtained by processing the contents of /proc/[pid]/exe.
 
 Furthermore the basename is marked in yellow if any library is reported as having
 been replaced or deleted on disk since it was last loaded. The information is
-obtained by processing the contents of /proc/[pid]/maps.
+obtained by processing the contents of /proc/[pid]/maps. Because generating that
+file is expensive for the kernel, it is rescanned only every 30 to 60 seconds per
+process unless the M_LRS column is shown, so the marker may appear with a delay.
 
 When deciding the color the replacement of the main executable always takes
 precedence over replacement of any other library. If only the memory map indicates

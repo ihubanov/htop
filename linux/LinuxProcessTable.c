@@ -64,6 +64,12 @@ in the source distribution for its full text.
 /* Maximum buffer size for reading COMMAND / comm */
 #define MAX_CMDLINE_BUFFER_SIZE (2 * 1024 * 1024 + 512)
 
+/* Rescan /proc/<pid>/maps after a random 0..2s while M_LRS is displayed */
+#define MAPS_RESCAN_LRS_JITTER_MS 2048
+
+/* Rescan /proc/<pid>/maps after a random 30..60s for deleted library detection only */
+#define MAPS_RESCAN_DELETED_LIB_MS 30000
+
 /* Inode number of the PID namespace of htop */
 static ino_t rootPidNs = (ino_t)-1;
 
@@ -1622,17 +1628,26 @@ static bool LinuxProcessTable_recurseProcTree(LinuxProcessTable* this, openat_ar
       {
          bool prev = proc->usesDeletedLib;
 
-         if (!proc->isKernelThread && !proc->isUserlandThread &&
-             ((ss->flags & PROCESS_FLAG_LINUX_LRS_FIX) || (settings->highlightDeletedExe && !proc->procExeDeleted && isOlderThan(proc, 10)))) {
+         const bool calcLibSize = ss->flags & PROCESS_FLAG_LINUX_LRS_FIX;
 
-            // Check if we really should recalculate the M_LRS value for this process
+         if (!proc->isKernelThread && !proc->isUserlandThread &&
+             (calcLibSize || (settings->highlightDeletedExe && !proc->procExeDeleted && isOlderThan(proc, 10)))) {
+
+            // Check if we really should rescan /proc/<pid>/maps for this process.
+            // Generating maps is expensive for the kernel, so only rescan often
+            // when the M_LRS column needs it; a deleted library is rare and
+            // long-lived, so spot it on a slow, jittered cadence instead.
             uint64_t passedTimeInMs = host->realtimeMs - lp->last_mlrs_calctime;
 
-            uint64_t recheck = ((uint64_t)rand()) % 2048;
+            uint64_t recheck;
+            if (calcLibSize)
+               recheck = ((uint64_t)rand()) % MAPS_RESCAN_LRS_JITTER_MS;
+            else
+               recheck = MAPS_RESCAN_DELETED_LIB_MS + ((uint64_t)rand()) % MAPS_RESCAN_DELETED_LIB_MS;
 
             if (passedTimeInMs > recheck) {
                lp->last_mlrs_calctime = host->realtimeMs;
-               LinuxProcessTable_readMaps(lp, procFd, lhost, ss->flags & PROCESS_FLAG_LINUX_LRS_FIX, settings->highlightDeletedExe);
+               LinuxProcessTable_readMaps(lp, procFd, lhost, calcLibSize, settings->highlightDeletedExe);
             }
          } else {
             /* Copy from process structure in threads and reset if setting got disabled */
